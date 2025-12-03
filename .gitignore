@@ -1,0 +1,16 @@
+.env
+node_modules/
+Lances/
+imagens_html
+drivers
+downloads_temporarios
+credentials.json
+venv/
+__pycache__/
+*.log
+*.log.*
+
+# Relatórios gerados em runtime (contêm nomes de clientes / PII)
+correcoes_nomes.txt
+erros_lances_2.txt
+erros_lances.txt
