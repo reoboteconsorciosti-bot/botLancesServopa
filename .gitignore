@@ -14,3 +14,13 @@ __pycache__/
 correcoes_nomes.txt
 erros_lances_2.txt
 erros_lances.txt
+
+# Banco de usuários/auditoria do painel web (contém hashes de senha)
+app.db
+app.db-wal
+app.db-shm
+
+# Frontend (Next.js)
+frontend/.next/
+frontend/node_modules/
+frontend/.env.local

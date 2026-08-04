@@ -1,0 +1,29 @@
+# Uso LOCAL apenas — testar a imagem do backend antes de mandar pro EasyPanel.
+# O EasyPanel não usa este arquivo (lá cada serviço é configurado pela UI: um
+# app Docker pra isso aqui, um app Node/Nixpacks pra frontend/ — ver DEPLOY.md).
+#
+#   docker compose up --build
+#   -> backend em http://localhost:8000
+#   -> frontend continua rodando à parte: cd frontend && npm run dev
+
+services:
+  backend:
+    build: .
+    ports:
+      - "8000:8000"
+    env_file:
+      - .env
+    environment:
+      # Sobrescreve o que estiver no .env: dentro do container, os caminhos
+      # de GECKODRIVER_PATH/FIREFOX_BINARY_PATH do seu .env local (Windows)
+      # não existem — usa os que o Dockerfile já instalou.
+      - GECKODRIVER_PATH=/usr/local/bin/geckodriver
+      - FIREFOX_BINARY_PATH=/usr/bin/firefox-esr
+      - DATA_DIR=/data
+      - FRONTEND_ORIGIN=http://localhost:3000
+    volumes:
+      - backend_data:/data
+    restart: unless-stopped
+
+volumes:
+  backend_data:

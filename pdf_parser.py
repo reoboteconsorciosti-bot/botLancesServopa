@@ -133,6 +133,23 @@ def _extrair_info_pdf(caminho_pdf):
                 cota_extracted = match.group(2)
                 digito_extracted = match.group(3)
 
+        # Fallback se não encontrar o nome por palavra-chave: tentar extrair do início do texto
+        # até encontrar o padrão de grupo e cota
+        if not nome:
+            m_inicio = re.search(rf"^([A-Za-zÀ-ÿ0-9&.,'\-\s()]+?)\s+{cota_pattern_in_text}", texto_limpo)
+            if m_inicio:
+                candidate = m_inicio.group(1).strip().upper()
+                # Ignorar se o candidato contiver palavras-chave que indicam cabeçalho/documento
+                palavras_ignorar = ["COMPROVANTE", "REGISTRO", "LANCE", "EXTRATO", "CONSORCIO", "SERVOPA"]
+                if not any(w in candidate for w in palavras_ignorar):
+                    nome = candidate
+
+        # Fallback para grupo/cota/dígito se não encontrado no texto: tentar extrair do nome do arquivo
+        if not (grupo_extracted and cota_extracted and digito_extracted):
+            cota_file = parse_cota_from_filename(filename_only)
+            if cota_file:
+                grupo_extracted, cota_extracted, digito_extracted = cota_file
+                logging.info(f"  -> Grupo/Cota/Dígito extraídos do nome do arquivo (fallback): {grupo_extracted}.{cota_extracted}-{digito_extracted}")
 
         # 2) Se nome não encontrado no texto, tentar extrair do NOME DO ARQUIVO (antes do grupo)
         if not nome:
@@ -142,11 +159,16 @@ def _extrair_info_pdf(caminho_pdf):
         nome = _sanitize_nome(nome) if nome else nome
 
         if grupo_extracted and cota_extracted and digito_extracted:
+            # Limpa qualquer caractere não numérico (como vírgulas de formatação de milhar)
+            grupo_clean = "".join(c for c in grupo_extracted if c.isdigit())
+            cota_clean = "".join(c for c in cota_extracted if c.isdigit())
+            digito_clean = "".join(c for c in digito_extracted if c.isdigit())
+            
             if nome:
-                logging.info(f"  ✓ PDF lido: Nome='{nome}' | Grupo={grupo_extracted} | Cota={cota_extracted} | Dígito={digito_extracted}")
+                logging.info(f"  ✓ PDF lido: Nome='{nome}' | Grupo={grupo_clean} | Cota={cota_clean} | Dígito={digito_clean}")
             else:
-                logging.warning(f"  ⚠ Nome NÃO encontrado no PDF | Grupo={grupo_extracted} | Cota={cota_extracted} | Dígito={digito_extracted}")
-            return nome, grupo_extracted, cota_extracted, digito_extracted, None
+                logging.warning(f"  ⚠ Nome NÃO encontrado no PDF | Grupo={grupo_clean} | Cota={cota_clean} | Dígito={digito_clean}")
+            return nome, grupo_clean, cota_clean, digito_clean, None
         else:
             erro_msg = f"  ✗ Falha na extração: Nome={'OK' if nome else 'FALTA'} | Grupo={'OK' if grupo_extracted else 'FALTA'} | Cota={'OK' if cota_extracted else 'FALTA'} | Dígito={'OK' if digito_extracted else 'FALTA'}"
             logging.error(erro_msg)
@@ -163,6 +185,10 @@ def verificar_e_corrigir_nomes_pdf(consultor_path):
         'total_scanned': 0, 'renamed': 0, 'correct': 0, 
         'conflicts': 0, 'errors': 0
     }
+    if not os.path.exists(consultor_path):
+        logging.warning(f"Pasta do consultor '{consultor_path}' não existe.")
+        return report
+
     conflitos_path = os.path.join(consultor_path, "Conflitos")
     arquivos_para_renomear = []
 

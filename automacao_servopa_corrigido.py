@@ -44,7 +44,8 @@ def setup_logging():
     general_handler.setLevel(logging.INFO)
     general_handler.setFormatter(file_formatter)
 
-    error_handler = logging.FileHandler("erros_lances_2.txt", mode="a", encoding="utf-8")
+    erros_file = os.getenv("ERROS_FILE", "erros_lances.txt")
+    error_handler = logging.FileHandler(erros_file, mode="a", encoding="utf-8")
     error_handler.setLevel(logging.ERROR)
     error_handler.setFormatter(file_formatter)
 
@@ -87,29 +88,59 @@ GECKODRIVER_PATH = _get_normalized_path("GECKODRIVER_PATH")
 FIREFOX_PROFILE_PATH = _get_normalized_path("FIREFOX_PROFILE_PATH")
 DOWNLOAD_DIR = _get_normalized_path("DOWNLOAD_DIR")
 FIREFOX_BINARY_PATH = _get_normalized_path("FIREFOX_BINARY_PATH")
+# Pasta base onde os PDFs de cada consultor são salvos (Lances/{consultor}/...).
+# Relativa por padrão (uso local/Tkinter, igual sempre foi). A camada web
+# (web/config.py) propaga um caminho ABSOLUTO aqui antes de importar este
+# módulo, para respeitar DATA_DIR (necessário com volume persistente em Docker).
+LANCES_BASE_DIR = os.getenv("LANCES_DIR") or "Lances"
 
-def get_driver():
-    """Configura e retorna uma instância do WebDriver do Firefox."""
+def get_driver(download_dir=None, display=None, firefox_profile_path=None, headless=None):
+    """Configura e retorna uma instância do WebDriver do Firefox.
+
+    Parâmetros opcionais permitem uso concorrente (multi-job) sem depender de globais:
+    - download_dir: pasta de downloads exclusiva do job (default: DOWNLOAD_DIR do .env).
+    - display: string tipo ':101' para direcionar o Firefox a um display X virtual
+      específico (usado pela camada web para permitir visualização ao vivo por job).
+      É passado via env do subprocesso do geckodriver (não via os.environ global,
+      que vazaria entre threads concorrentes).
+    - firefox_profile_path: sobrescreve o perfil do Firefox a usar (ex.: slot de um
+      pool de perfis, para permitir N Firefox simultâneos sem conflito de lock).
+    - headless: força modo headless (True/False). Default: headless quando não há
+      'display' explícito (uso servidor sem VNC); com 'display' definido, roda "com
+      cabeça" dentro do display virtual para poder ser observado via VNC.
+    """
+    resolved_download_dir = download_dir or DOWNLOAD_DIR
+    resolved_profile_path = firefox_profile_path if firefox_profile_path is not None else FIREFOX_PROFILE_PATH
+    resolved_headless = headless if headless is not None else (display is None and not resolved_profile_path)
+
     logging.info("Configurando instância do WebDriver...")
-    if not all([GECKODRIVER_PATH, DOWNLOAD_DIR, FIREFOX_BINARY_PATH]):
+    if not all([GECKODRIVER_PATH, resolved_download_dir, FIREFOX_BINARY_PATH]):
         raise ValueError("Variáveis de ambiente essenciais (GECKODRIVER_PATH, DOWNLOAD_DIR, FIREFOX_BINARY_PATH) não definidas no .env")
+
+    os.makedirs(resolved_download_dir, exist_ok=True)
 
     options = Options()
     options.binary_location = FIREFOX_BINARY_PATH
-    if FIREFOX_PROFILE_PATH:
-        logging.info(f"Usando perfil do Firefox: {FIREFOX_PROFILE_PATH}")
+    if resolved_profile_path:
+        logging.info(f"Usando perfil do Firefox: {resolved_profile_path}")
         options.add_argument("-profile")
-        options.add_argument(FIREFOX_PROFILE_PATH)
+        options.add_argument(resolved_profile_path)
+    if resolved_headless:
+        options.add_argument("-headless")
 
     options.set_preference("browser.download.folderList", 2)
-    options.set_preference("browser.download.dir", os.path.abspath(DOWNLOAD_DIR))
+    options.set_preference("browser.download.dir", os.path.abspath(resolved_download_dir))
     options.set_preference("browser.download.useDownloadDir", True)
     options.set_preference("browser.helperApps.neverAsk.saveToDisk", "application/pdf")
     options.set_preference("pdfjs.disabled", True)
     options.set_preference("network.cookie.sameSite.laxByDefault", False)
     options.set_preference("network.cookie.sameSite.noneRequiresSecure", False)
 
-    service = Service(GECKODRIVER_PATH)
+    service_env = None
+    if display:
+        logging.info(f"Direcionando WebDriver para o display virtual: {display}")
+        service_env = {**os.environ, "DISPLAY": display}
+    service = Service(GECKODRIVER_PATH, env=service_env)
     try:
         driver = webdriver.Firefox(service=service, options=options)
         logging.info("WebDriver do Firefox iniciado com sucesso.")
@@ -447,8 +478,9 @@ def _navegar_e_buscar_cota(driver, cota_info):
     logging.info("Busca realizada. Aguardando resultados...")
     return True
 
-def run_automation_for_cota(driver, cota_info, consultor):
+def run_automation_for_cota(driver, cota_info, consultor, download_dir=None):
     """Orquestra o fluxo completo para uma única cota."""
+    download_dir = download_dir or DOWNLOAD_DIR
     grupo, cota, digito = cota_info['grupo'], cota_info['cota'], cota_info['digito']
     log_banner(f"COTA {grupo}.{cota}-{digito}")
     try:
@@ -521,7 +553,7 @@ def run_automation_for_cota(driver, cota_info, consultor):
         except TimeoutException:
             # Se NEM o formulário NEM o bloco de erro apareceram, aí é um erro crítico.
             logging.error("Página de lances não carregou nenhum estado reconhecível (nem formulário, nem erro).")
-            save_debug_artifacts(driver, os.path.join("Lances", consultor, "Erros"), f"ERRO-{cota_info['original'].replace(',','-')}-lances-load")
+            save_debug_artifacts(driver, os.path.join(LANCES_BASE_DIR, consultor, "Erros"), f"ERRO-{cota_info['original'].replace(',','-')}-lances-load")
             return 'ERRO_CRITICO', "Página de lances não carregou corretamente." 
         
         logging.info("Verificando a existência de 'Lance Fidelidade'...")
@@ -552,13 +584,13 @@ def run_automation_for_cota(driver, cota_info, consultor):
                     ok_percent = True
                     break
             if not ok_percent:
-                save_debug_artifacts(driver, os.path.join("Lances", consultor, "Erros"), f"ERRO-{cota_info['original'].replace(',','-')}-preencher-percentual")
+                save_debug_artifacts(driver, os.path.join(LANCES_BASE_DIR, consultor, "Erros"), f"ERRO-{cota_info['original'].replace(',','-')}-preencher-percentual")
                 return 'ERRO_CRITICO', "Falha ao preencher o campo de Percentual do Lance Livre."
 
             # Preencher Descontar Carta (VISÍVEL)
             el_desc = find_element(driver, *ServopaLanceLocators.LANCE_LIVRE_DESCONTAR_INPUT, timeout=4)
             if el_desc is None or not type_text_and_verify(driver, *ServopaLanceLocators.LANCE_LIVRE_DESCONTAR_INPUT, LANCE_LIVRE_DESCONTAR_CARTA, is_password=False):
-                save_debug_artifacts(driver, os.path.join("Lances", consultor, "Erros"), f"ERRO-{cota_info['original'].replace(',','-')}-preencher-descontar")
+                save_debug_artifacts(driver, os.path.join(LANCES_BASE_DIR, consultor, "Erros"), f"ERRO-{cota_info['original'].replace(',','-')}-preencher-descontar")
                 return 'ERRO_CRITICO', "Falha ao preencher o campo 'Descontar da Carta' do Lance Livre."
         else:
             logging.info("[TIPO] TAB ativo indica Lance Fixo. Prosseguindo sem preencher campos.")
@@ -572,7 +604,7 @@ def run_automation_for_cota(driver, cota_info, consultor):
         ]
         # Tenta clique robusto em 'Simular'
         if not click_first_available(driver, simular_locators, timeout_each=10):
-            save_debug_artifacts(driver, os.path.join("Lances", consultor, "Erros"), f"ERRO-{cota_info['original'].replace(',','-')}-simular")
+            save_debug_artifacts(driver, os.path.join(LANCES_BASE_DIR, consultor, "Erros"), f"ERRO-{cota_info['original'].replace(',','-')}-simular")
             raise Exception("Falha ao acionar 'Simular Lance' (nenhum seletor funcionou).")
 
         # Aguarda recarregamento ou mudanças após simular
@@ -609,11 +641,11 @@ def run_automation_for_cota(driver, cota_info, consultor):
         except Exception:
             logging.info("Registrar ainda não clicável após simulação; tentaremos mesmo assim com fallbacks.")
         if not click_first_available(driver, registrar_locators, timeout_each=8):
-            save_debug_artifacts(driver, os.path.join("Lances", consultor, "Erros"), f"ERRO-{cota_info['original'].replace(',','-')}-registrar")
+            save_debug_artifacts(driver, os.path.join(LANCES_BASE_DIR, consultor, "Erros"), f"ERRO-{cota_info['original'].replace(',','-')}-registrar")
             raise Exception("Falha ao acionar o comando 'Registrar' (nenhum seletor funcionou).")
 
         # Prioriza velocidade: tenta detectar PDF rapidamente; se não, checa modal; se não, espera completo
-        quick_pdf = aguardar_pdf_aparecer(DOWNLOAD_DIR, timeout=4)
+        quick_pdf = aguardar_pdf_aparecer(download_dir, timeout=4)
         if not quick_pdf:
             # Modal de bloqueio de assembleia (erro esperado)
             try:
@@ -636,18 +668,18 @@ def run_automation_for_cota(driver, cota_info, consultor):
                 pass
 
         # Se quick_pdf apareceu ou não houve modal, aguarda a conclusão normal do download
-        pdf_filename = aguardar_download_concluir(DOWNLOAD_DIR)
+        pdf_filename = aguardar_download_concluir(download_dir)
         nome_cliente = find_element(driver, *ServopaLanceLocators.NOME_CLIENTE_TEXT).text.strip()
         nome_cliente_sanitizado = sanitizar_nome_arquivo(nome_cliente)
         novo_nome = f"LANCE- {nome_cliente_sanitizado} {grupo}.{cota}-{digito}.pdf"
-        caminho_destino = os.path.join("Lances", consultor, novo_nome)
-        shutil.move(os.path.join(DOWNLOAD_DIR, pdf_filename), caminho_destino)
+        caminho_destino = os.path.join(LANCES_BASE_DIR, consultor, novo_nome)
+        shutil.move(os.path.join(download_dir, pdf_filename), caminho_destino)
         logging.info(f"[SUCESSO] PDF salvo como: {caminho_destino}")
         return 'SUCESSO', "Lance registrado e PDF salvo com sucesso."
     except Exception as e:
         error_message = f"{type(e).__name__}: {e}"
         logging.error(f"[CRÍTICO] Erro inesperado no fluxo da cota {cota_info['original']}: {error_message}", exc_info=True)
-        save_debug_artifacts(driver, os.path.join("Lances", consultor, "Erros"), f"ERRO-{cota_info['original'].replace(',','-')}")
+        save_debug_artifacts(driver, os.path.join(LANCES_BASE_DIR, consultor, "Erros"), f"ERRO-{cota_info['original'].replace(',','-')}")
         return 'ERRO_CRITICO', error_message
 
 def parse_lances_from_string(cotas_input):
@@ -781,20 +813,55 @@ def _escrever_relatorio_erros(consultor: str, linhas_invalidas_idx, buckets_beni
     except Exception as e:
         logging.error(f"Falha ao gravar relatório de erros em '{arquivo_saida}': {e}")
 
+def _aguardar_enquanto_pausado(pause_flag, stop_flag):
+    """Bloqueia (com polling) enquanto pause_flag estiver setado, permitindo que
+    o usuário retome de onde parou. Só é chamado ENTRE cotas (nunca no meio de
+    uma cota em andamento) — pausar durante um clique 'Simular'/'Registrar'
+    arriscaria deixar o site em estado inconsistente, então a cota atual sempre
+    termina antes do pause ter efeito. Sai imediatamente se stop_flag for setado
+    enquanto pausado (permite cancelar um job pausado sem precisar retomá-lo)."""
+    if pause_flag is None or not pause_flag.is_set():
+        return
+    logging.info("⏸️  Automação pausada pelo usuário. Aguardando retomada...")
+    while pause_flag.is_set():
+        if stop_flag.is_set():
+            logging.info("Parada solicitada enquanto pausado. Encerrando sem retomar.")
+            return
+        time.sleep(0.5)
+    logging.info("▶️  Automação retomada.")
+
+
 def executar_verificacao_nomes(consultor):
     """Ponto de entrada para a verificação de nomes de arquivos a partir da GUI."""
     if not consultor:
         logging.error("Nome do consultor não fornecido para verificação.")
         return None
     logging.info(f"Disparando verificação de nomes para o consultor: {consultor}")
-    consultor_path = os.path.join("Lances", consultor)
+    consultor_path = os.path.join(LANCES_BASE_DIR, consultor)
     return verificar_e_corrigir_nomes_pdf(consultor_path)
 
 
-def main(consultor, cotas_input, stop_flag):
+def main(consultor, cotas_input, stop_flag, download_dir=None, display=None, firefox_profile_path=None, driver_ref=None, pause_flag=None):
       """
       Função principal que orquestra a automação com retentativas de login e relatório.
+
+      download_dir/display/firefox_profile_path são opcionais e existem para permitir que
+      múltiplos jobs concorrentes (camada web) rodem isolados: cada um com sua própria pasta
+      de download, display X virtual (para visualização ao vivo via VNC) e perfil de Firefox.
+      Quando omitidos, o comportamento padrão (uso local/Tkinter) é preservado.
+
+      driver_ref: dict opcional (ex.: {}) onde a instância ativa do WebDriver é
+      publicada em driver_ref['driver'] assim que o login é bem-sucedido, e
+      removida (None) quando o navegador é encerrado. Permite que a camada web
+      capture screenshots ao vivo de outra thread sem acoplar este módulo a
+      nenhum framework web.
+
+      pause_flag: threading.Event opcional. Verificado apenas ENTRE cotas (nunca
+      no meio de uma cota em andamento — ver _aguardar_enquanto_pausado). Enquanto
+      setado, a automação fica ociosa (navegador aberto, sem novas ações) até ser
+      limpo ou até stop_flag ser setado.
       """
+      download_dir = download_dir or DOWNLOAD_DIR
       summary = {
           "total_cotas": 0, "cotas_puladas": 0, "cotas_a_processar": 0,
           "sucesso": 0, "benigno": 0, "critico": 0
@@ -802,8 +869,8 @@ def main(consultor, cotas_input, stop_flag):
       log_banner(f"INÍCIO DA AUTOMAÇÃO - Consultor: {consultor}")
 
       # Garante que a pasta do consultor e de downloads existam
-      os.makedirs(os.path.join("Lances", consultor), exist_ok=True)
-      os.makedirs(DOWNLOAD_DIR, exist_ok=True)
+      os.makedirs(os.path.join(LANCES_BASE_DIR, consultor), exist_ok=True)
+      os.makedirs(download_dir, exist_ok=True)
 
       cotas, linhas_invalidas, linhas_invalidas_idx = parse_lances_from_string(cotas_input)
       summary['total_cotas'] = len(cotas)
@@ -815,7 +882,7 @@ def main(consultor, cotas_input, stop_flag):
 
       # --- PRÉ-VERIFICAÇÃO DE COTAS ---
       logging.info("--- 🔎 INICIANDO PRÉ-VERIFICAÇÃO DE COTAS EXISTENTES... 🔎 ---" )
-      consultor_path = os.path.join("Lances", consultor)
+      consultor_path = os.path.join(LANCES_BASE_DIR, consultor)
       cotas_a_processar = []
       try:
           existing_pdfs = [f for f in os.listdir(consultor_path) if f.lower().endswith('.pdf') and f.upper().startswith("LANCE")]
@@ -889,13 +956,17 @@ def main(consultor, cotas_input, stop_flag):
 
           try:
               logging.info(f"--- Tentativa de Login #{tentativa}/{max_tentativas_login} ---")
-              driver = get_driver()
+              driver = get_driver(download_dir=download_dir, display=display, firefox_profile_path=firefox_profile_path)
+              if driver_ref is not None:
+                  driver_ref['driver'] = driver  # publica já antes do login: dá pra ver a tela de login/CAPTCHA
               login(driver)
               login_sucesso = True
               log_banner("LOGIN BEM-SUCEDIDO")
               break  # Sai do loop de tentativas se o login for bem-sucedido
           except InvalidCredentialsException as e:
               logging.warning(f"Credenciais inválidas (tentativa {tentativa}/{max_tentativas_login}). Repetindo login...")
+              if driver_ref is not None:
+                  driver_ref['driver'] = None
               if driver:
                   try:
                       driver.quit()
@@ -904,11 +975,15 @@ def main(consultor, cotas_input, stop_flag):
               time.sleep(2)
           except CaptchaDetectedException as e:
               logging.warning(f"{e} - Tentativa {tentativa} falhou. Reiniciando o navegador em 5 segundos...")
+              if driver_ref is not None:
+                  driver_ref['driver'] = None
               if driver:
                   driver.quit()
               time.sleep(5)
           except Exception as e:
               logging.critical(f"Erro fatal inesperado durante a configuração ou login: {e}", exc_info=True)
+              if driver_ref is not None:
+                  driver_ref['driver'] = None
               if driver:
                   driver.quit()
               # Interrompe as tentativas em caso de erro grave não relacionado a CAPTCHA
@@ -931,7 +1006,12 @@ def main(consultor, cotas_input, stop_flag):
                   logging.info("Parada solicitada pelo usuário. Encerrando o processamento de cotas.")
                   break
 
-              status, mensagem = run_automation_for_cota(driver, cota_info, consultor)
+              _aguardar_enquanto_pausado(pause_flag, stop_flag)
+              if stop_flag.is_set():
+                  logging.info("Parada solicitada pelo usuário (durante pausa). Encerrando o processamento de cotas.")
+                  break
+
+              status, mensagem = run_automation_for_cota(driver, cota_info, consultor, download_dir=download_dir)
               logging.info(f"Resultado para {cota_info['original']}: {status} - {mensagem}")
 
               if status == 'SUCESSO':
@@ -969,17 +1049,19 @@ def main(consultor, cotas_input, stop_flag):
           remaining_cotas = len(cotas_a_processar) - (summary['sucesso'] + summary['benigno'] + summary['critico'])
           summary['critico'] += remaining_cotas
       finally:
+          if driver_ref is not None:
+              driver_ref['driver'] = None
           if driver:
               try:
                   driver.quit()
               except InvalidSessionIdException:
                   logging.warning("A sessão do driver já estava inválida ao tentar sair.")
                   pass
-          
+
           # Contagem de PDFs para o relatório
           final_pdf_count = -1 # Default para indicar erro na contagem
           try:
-              consultor_path = os.path.join("Lances", consultor)
+              consultor_path = os.path.join(LANCES_BASE_DIR, consultor)
               if os.path.exists(consultor_path):
                   final_pdfs = [f for f in os.listdir(consultor_path) if f.lower().endswith('.pdf')]
                   final_pdf_count = len(final_pdfs)
@@ -1018,7 +1100,8 @@ def main(consultor, cotas_input, stop_flag):
           except Exception as e:
               logging.error(f"Falha ao gerar o relatório de erros: {e}")
           logging.info(f"Automação finalizada. Retornando resumo: {summary}")
-          return summary
+
+      return summary
 
 if __name__ == "__main__":
     # Exemplo de como testar a função main diretamente

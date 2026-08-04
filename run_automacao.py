@@ -148,7 +148,8 @@ class AutomationApp:
         viewer_control_frame.grid_columnconfigure(1, weight=1)
 
         ttk.Label(viewer_control_frame, text="Arquivo de Log:").grid(row=0, column=0, padx=(0, 5), pady=5, sticky="w")
-        self.log_file_selector = ttk.Combobox(viewer_control_frame, values=["automacao.log", "erros_lances_2.txt"], state="readonly")
+        erros_file = os.getenv("ERROS_FILE", "erros_lances.txt")
+        self.log_file_selector = ttk.Combobox(viewer_control_frame, values=["automacao.log", erros_file], state="readonly")
         self.log_file_selector.grid(row=0, column=1, columnspan=2, sticky="ew", padx=5, pady=5)
         self.log_file_selector.set("automacao.log")
         self.log_file_selector.bind("<<ComboboxSelected>>", self.on_log_file_change)
