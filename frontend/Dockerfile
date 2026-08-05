@@ -1,6 +1,6 @@
 # ─────────────────────────────────────────────────────────────────────────────
 # Dockerfile — FRONTEND (Next.js + Prisma)
-# Contexto de build: frontend/  (EasyPanel Build Path: frontend)
+# Contexto de build: raiz do repositório  (EasyPanel: -f frontend/Dockerfile .)
 # ─────────────────────────────────────────────────────────────────────────────
 
 # ── Estágio 1: dependências ───────────────────────────────────────────────────
@@ -8,10 +8,10 @@ FROM node:22-alpine AS deps
 
 WORKDIR /app
 
-# Copia arquivos de dependência do frontend
-COPY package.json package-lock.json ./
+# Copia arquivos de dependência do frontend a partir da raiz do repositório
+COPY frontend/package.json frontend/package-lock.json ./
 
-# Copia pasta do Prisma presente dentro da pasta frontend
+# Copia pasta do Prisma da raiz do repositório
 COPY prisma ./prisma
 
 # Instala todas as dependências (inclui Prisma CLI)
@@ -43,8 +43,8 @@ ENV DATABASE_URL=$DATABASE_URL \
 COPY --from=deps /app/node_modules ./node_modules
 COPY --from=deps /app/prisma       ./prisma
 
-# Copia todo o código do frontend (relativo ao contexto frontend/)
-COPY . .
+# Copia todo o código da pasta frontend para a raiz de trabalho /app
+COPY frontend/ .
 
 RUN npm run build
 

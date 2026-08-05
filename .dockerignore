@@ -1,9 +1,6 @@
 # .dockerignore do BACKEND — exclui o que não deve entrar no contexto de build.
 # Mantém a imagem pequena e evita vazar segredos locais.
 
-# ── Frontend (tem seu próprio Dockerfile em frontend/) ─────────────────────────
-frontend/
-
 # ── Ambiente virtual Python local ─────────────────────────────────────────────
 env/
 __pycache__/
@@ -46,7 +43,6 @@ correcoes_nomes.txt
 node_modules/
 package.json
 package-lock.json
-prisma/
 
 # ── Documentação ──────────────────────────────────────────────────────────────
 DEPLOY.md
