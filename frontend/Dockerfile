@@ -46,6 +46,9 @@ COPY --from=deps /app/prisma       ./prisma
 # Copia todo o código da pasta frontend para a raiz de trabalho /app
 COPY frontend/ .
 
+# Garante que public/ exista mesmo que o projeto não tenha ativos públicos
+RUN mkdir -p ./public
+
 RUN npm run build
 
 
@@ -65,7 +68,7 @@ RUN addgroup --system --gid 1001 nodejs && \
 # Output standalone do Next.js
 COPY --from=builder --chown=nextjs:nodejs /app/.next/standalone ./
 COPY --from=builder --chown=nextjs:nodejs /app/.next/static     ./.next/static
-COPY --from=builder --chown=nextjs:nodejs /app/public           ./public 2>/dev/null || true
+COPY --from=builder --chown=nextjs:nodejs /app/public           ./public
 
 # Prisma Client (engine binário para Linux)
 COPY --from=deps    --chown=nextjs:nodejs /app/node_modules/.prisma  ./node_modules/.prisma
