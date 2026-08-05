@@ -15,7 +15,7 @@ COPY frontend/package.json frontend/package-lock.json ./
 COPY prisma ./prisma
 
 # Instala todas as dependências (inclui Prisma CLI)
-RUN npm ci --prefer-offline
+RUN npm install --prefer-offline
 
 # Gera o Prisma Client compilado para Linux/Alpine
 RUN npx prisma generate --schema=./prisma/schema.prisma
