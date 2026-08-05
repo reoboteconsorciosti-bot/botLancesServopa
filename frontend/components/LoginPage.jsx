@@ -1,10 +1,9 @@
 'use client'
 
 import { useState } from 'react'
-import { api } from '@/lib/api'
 
 export default function LoginPage({ onLogin }) {
-  const [username, setUsername] = useState('')
+  const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -14,10 +13,22 @@ export default function LoginPage({ onLogin }) {
     setError('')
     setBusy(true)
     try {
-      await api.login(username, password)
-      onLogin()
-    } catch (err) {
-      setError(err.message || 'Falha ao entrar.')
+      const res = await fetch('/api/db/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: email.trim(), password }),
+      })
+
+      const data = await res.json()
+
+      if (!res.ok) {
+        setError(data.error || 'Usuário ou senha inválidos.')
+        return
+      }
+
+      onLogin(data.user)
+    } catch {
+      setError('Erro de conexão. Verifique sua rede.')
     } finally {
       setBusy(false)
     }
@@ -39,20 +50,21 @@ export default function LoginPage({ onLogin }) {
         </div>
         <h2>Painel de Automação Servopa</h2>
         <div className="field">
-          <label htmlFor="username">Usuário</label>
+          <label htmlFor="login-email">E-mail</label>
           <input
-            id="username"
-            type="text"
-            value={username}
-            onChange={(e) => setUsername(e.target.value)}
+            id="login-email"
+            type="email"
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            placeholder="seu@email.com"
             autoFocus
             required
           />
         </div>
         <div className="field">
-          <label htmlFor="password">Senha</label>
+          <label htmlFor="login-password">Senha</label>
           <input
-            id="password"
+            id="login-password"
             type="password"
             value={password}
             onChange={(e) => setPassword(e.target.value)}

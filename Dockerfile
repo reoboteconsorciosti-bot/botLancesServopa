@@ -1,16 +1,33 @@
-# Imagem do BACKEND (FastAPI + Selenium/Firefox headless). O frontend (Next.js)
-# não usa este Dockerfile — no EasyPanel, crie um app separado do tipo
-# Node/Nixpacks apontando para a pasta frontend/ (ver DEPLOY.md).
+# ─────────────────────────────────────────────────────────────────────────────
+# Dockerfile — BACKEND (FastAPI + Selenium/Firefox headless)
+# Contexto de build: raiz do projeto (docker build -t botlances-backend .)
+# ─────────────────────────────────────────────────────────────────────────────
 #
-# Build (a partir da raiz do repo, onde este arquivo está):
+# O frontend (Next.js) usa o Dockerfile em frontend/Dockerfile — são apps
+# separados no EasyPanel.
+#
+# Deploy no EasyPanel:
+#   1. Crie um App "Dockerfile" apontando para a raiz do repositório
+#   2. Configure as variáveis de ambiente (SESSION_SECRET, WEB_USERNAME,
+#      WEB_PASSWORD, FRONTEND_ORIGIN, DATA_DIR=/data, etc.)
+#   3. Exponha a porta 8000
+#   4. Adicione um "Mount" de volume para /data (PDFs, app.db, logs)
+#
+# Build local de teste:
 #   docker build -t botlances-backend .
+#
 # Run local de teste:
-#   docker run --rm -p 8000:8000 --env-file .env -v $(pwd)/_data:/data botlances-backend
+#   docker run --rm -p 8000:8000 \
+#     --env-file .env \
+#     -v $(pwd)/_data:/data \
+#     botlances-backend
 
 FROM python:3.12-slim
 
-# firefox-esr = pacote Firefox do repositório padrão do Debian (não precisa
-# adicionar repositório extra da Mozilla). curl só para o HEALTHCHECK.
+# ── Dependências do sistema ────────────────────────────────────────────────────
+# firefox-esr: pacote padrão do Debian (sem repositório extra).
+# curl: usado no HEALTHCHECK.
+# wget: usado para baixar o geckodriver.
 RUN apt-get update && apt-get install -y --no-install-recommends \
         firefox-esr \
         wget \
@@ -22,44 +39,52 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         libx11-xcb1 \
     && rm -rf /var/lib/apt/lists/*
 
-# geckodriver: detecta a arquitetura do container em build-time e baixa o
-# tarball certo (amd64 -> linux64, arm64 -> linux-aarch64). Isso existe
-# especificamente para não repetir o problema que já tivemos localmente
-# (geckodriver ARM64 rodando em Windows x64 -> WinError 216): aqui a escolha
-# é automática e sempre bate com a arquitetura real da imagem.
+# ── geckodriver ────────────────────────────────────────────────────────────────
+# Detecta a arquitetura em build-time e baixa o binário correto
+# (amd64 → linux64, arm64 → linux-aarch64).
 ARG GECKODRIVER_VERSION=0.37.1
 RUN set -eux; \
     ARCH="$(dpkg --print-architecture)"; \
     case "$ARCH" in \
         amd64) GECKO_ARCH="linux64" ;; \
         arm64) GECKO_ARCH="linux-aarch64" ;; \
-        *) echo "Arquitetura não suportada para geckodriver: $ARCH" >&2; exit 1 ;; \
+        *) echo "Arquitetura não suportada: $ARCH" >&2; exit 1 ;; \
     esac; \
-    wget -q "https://github.com/mozilla/geckodriver/releases/download/v${GECKODRIVER_VERSION}/geckodriver-v${GECKODRIVER_VERSION}-${GECKO_ARCH}.tar.gz" -O /tmp/geckodriver.tar.gz; \
+    wget -q \
+        "https://github.com/mozilla/geckodriver/releases/download/v${GECKODRIVER_VERSION}/geckodriver-v${GECKODRIVER_VERSION}-${GECKO_ARCH}.tar.gz" \
+        -O /tmp/geckodriver.tar.gz; \
     tar -xzf /tmp/geckodriver.tar.gz -C /usr/local/bin; \
     rm /tmp/geckodriver.tar.gz; \
     chmod +x /usr/local/bin/geckodriver
 
 WORKDIR /app
 
+# ── Dependências Python ────────────────────────────────────────────────────────
+# Copia primeiro só o requirements.txt para aproveitar o cache do Docker
+# (a camada de pip install só é refeita se requirements.txt mudar).
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-# Só o necessário para o backend (o frontend/ e a antiga GUI Tkinter não
-# entram na imagem — ver .dockerignore).
+# ── Código-fonte do backend ────────────────────────────────────────────────────
+# Apenas os módulos necessários para o backend (ver .dockerignore).
 COPY automacao_servopa_corrigido.py locators.py pdf_parser.py ./
 COPY web ./web
 
-# Caminhos fixos do Firefox/geckodriver instalados acima. GECKODRIVER_PATH e
-# FIREFOX_BINARY_PATH no .env/variáveis de ambiente do EasyPanel NÃO precisam
-# ser definidos por causa disso (mas se forem, sobrescrevem estes).
+# ── Variáveis de ambiente padrão ───────────────────────────────────────────────
+# Caminhos fixos do Firefox/geckodriver instalados acima.
+# GECKODRIVER_PATH e FIREFOX_BINARY_PATH no .env do EasyPanel sobrescrevem
+# estes se necessário, mas normalmente não precisam ser alterados.
 ENV GECKODRIVER_PATH=/usr/local/bin/geckodriver \
     FIREFOX_BINARY_PATH=/usr/bin/firefox-esr \
     DATA_DIR=/data \
     PYTHONUNBUFFERED=1
 
-# Monte um volume persistente aqui (EasyPanel: "Mounts") — sem isso, PDFs,
-# o banco de usuários/auditoria (app.db) e os logs somem a cada redeploy.
+# ── Volume persistente ─────────────────────────────────────────────────────────
+# Monte aqui (EasyPanel → "Mounts" → /data) para persistir:
+#   - app.db      (banco de usuários e auditoria)
+#   - Lances/     (PDFs gerados)
+#   - logs        (logs de automação)
+# Sem volume, tudo é perdido a cada redeploy.
 VOLUME ["/data"]
 
 EXPOSE 8000

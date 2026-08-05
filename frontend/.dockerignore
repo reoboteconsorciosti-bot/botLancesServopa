@@ -1,0 +1,33 @@
+# .dockerignore do frontend — exclui o que não deve entrar no contexto de build.
+# Mantém a imagem pequena e evita vazar segredos locais.
+
+# Dependências locais (reinstaladas no container)
+node_modules/
+
+# Output de build local (rebuildo no container)
+.next/
+
+# Arquivos de ambiente locais com segredos reais — NUNCA entram na imagem
+.env.local
+.env*.local
+
+# Git
+.git/
+.gitignore
+
+# Docs e configs de IDE
+*.md
+.vscode/
+.windsurf/
+.claude/
+.agents/
+CLAUDE.md
+AGENTS.md
+
+# Logs
+*.log
+npm-debug.log*
+
+# OS
+.DS_Store
+Thumbs.db

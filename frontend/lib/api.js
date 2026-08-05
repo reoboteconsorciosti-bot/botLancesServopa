@@ -1,13 +1,10 @@
 // Cliente da API do painel web. Todas as chamadas usam `credentials: 'include'`
 // para carregar o cookie de sessão (login único compartilhado).
 //
-// NEXT_PUBLIC_API_BASE define a origem do backend FastAPI:
-// - vazio/ausente (padrão de produção recomendado): front e back atrás do
-//   mesmo domínio via reverse proxy (ex.: /api e /ws roteados para o backend
-//   no EasyPanel/Traefik) — chamadas usam caminhos relativos, sem CORS.
-// - definido (ex.: em dev, 'http://localhost:8000'): chamadas cross-origin,
-//   habilitadas via CORS no backend (ver web/main.py e FRONTEND_ORIGIN no .env).
-const API_BASE = process.env.NEXT_PUBLIC_API_BASE || ''
+// Sempre usa caminhos RELATIVOS (/api/*) — o proxy reverso (Next.js em dev,
+// reverse proxy do EasyPanel em produção) encaminha para o FastAPI.
+// Isso garante que os cookies de sessão são enviados corretamente (same-origin).
+const API_BASE = ''
 
 async function request(path, options = {}) {
   const res = await fetch(`${API_BASE}${path}`, {

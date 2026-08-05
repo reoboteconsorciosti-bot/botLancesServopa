@@ -1,26 +1,59 @@
-# Contexto de build do backend (ver Dockerfile) — mantém a imagem pequena e
-# evita vazar segredos/dados locais para dentro da imagem.
-env/
+# .dockerignore do BACKEND — exclui o que não deve entrar no contexto de build.
+# Mantém a imagem pequena e evita vazar segredos locais.
+
+# ── Frontend (tem seu próprio Dockerfile em frontend/) ─────────────────────────
 frontend/
-Lances/
-downloads_temporarios/
-antigo/
+
+# ── Ambiente virtual Python local ─────────────────────────────────────────────
+env/
 __pycache__/
 **/__pycache__/
 *.pyc
-*.log
-*.log.*
+*.pyo
+
+# ── Dados e artefatos locais ──────────────────────────────────────────────────
+Lances/
+downloads_temporarios/
+antigo/
+_data/
+
+# ── Banco de dados e logs locais (volume em produção) ─────────────────────────
 *.db
 *.db-wal
 *.db-shm
-.git/
-.gitignore
-.env
-.env.example
-correcoes_nomes.txt
-erros_lances.txt
-erros_lances_2.txt
+*.log
+*.log.*
+cleanup.log
+erros_lances*.txt
 lances.txt
 context_summary.txt
-PLANO_DE_EXECUCAO.md
+correcoes_nomes.txt
+
+# ── Segredos — NUNCA entram na imagem ─────────────────────────────────────────
+.env
+.env.local
+.env*.local
+
+# ── Git e IDE ─────────────────────────────────────────────────────────────────
+.git/
+.gitignore
+.vscode/
+.windsurf/
+.claude/
+.agents/
+
+# ── Node (scripts de tooling, não usados pelo backend Python) ─────────────────
+node_modules/
+package.json
+package-lock.json
+prisma/
+
+# ── Documentação ──────────────────────────────────────────────────────────────
 DEPLOY.md
+PLANO_DE_EXECUCAO.md
+README.md
+*.md
+
+# ── OS ────────────────────────────────────────────────────────────────────────
+.DS_Store
+Thumbs.db

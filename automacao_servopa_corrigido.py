@@ -57,6 +57,10 @@ def setup_logging():
 
     logging.basicConfig(level=logging.INFO, handlers=[general_handler, error_handler, stream_handler], force=True)
 
+from dotenv import load_dotenv
+
+load_dotenv(override=True)
+
 # Carregar variáveis de ambiente
 def _get_normalized_path(env_var):
     path = os.getenv(env_var)

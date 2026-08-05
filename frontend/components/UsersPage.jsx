@@ -5,7 +5,9 @@ import { api } from '@/lib/api'
 
 function formatDate(ts) {
   if (!ts) return '—'
-  return new Date(ts * 1000).toLocaleString('pt-BR')
+  // Prisma retorna DateTime como string ISO-8601; timestamps Unix são numéricos
+  const d = typeof ts === 'number' ? new Date(ts * 1000) : new Date(ts)
+  return d.toLocaleString('pt-BR')
 }
 
 function RoleBadge({ role }) {
@@ -39,11 +41,23 @@ function ResetPasswordModal({ user, onClose, onDone }) {
     }
     setBusy(true)
     try {
-      await api.setUserPassword(user.id, password)
+      const res = await fetch(`/api/db/users/${user.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password }),
+      })
+
+      const data = await res.json()
+
+      if (!res.ok) {
+        setError(data.error || 'Falha ao resetar senha.')
+        return
+      }
+
       onDone()
       onClose()
-    } catch (err) {
-      setError(err.message || 'Falha ao resetar senha.')
+    } catch {
+      setError('Erro de conexão. Tente novamente.')
     } finally {
       setBusy(false)
     }
@@ -53,7 +67,7 @@ function ResetPasswordModal({ user, onClose, onDone }) {
     <div className="modal-backdrop" onClick={onClose}>
       <div className="modal-box users-modal" onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
-          <span>Resetar senha — {user.username}</span>
+          <span>Resetar senha — {user.name}</span>
           <button className="icon-btn" onClick={onClose} title="Fechar" aria-label="Fechar">
             <CloseIcon />
           </button>
@@ -94,7 +108,9 @@ export default function UsersPage() {
   const [resetForUser, setResetForUser] = useState(null)
   const [success, setSuccess] = useState('')
 
-  const [newUsername, setNewUsername] = useState('')
+  // Campos do formulário de criação
+  const [newName, setNewName] = useState('')
+  const [newEmail, setNewEmail] = useState('')
   const [newPassword, setNewPassword] = useState('')
   const [newRole, setNewRole] = useState('consultor')
   const [createError, setCreateError] = useState('')
@@ -105,7 +121,10 @@ export default function UsersPage() {
   async function refresh() {
     setLoading(true)
     try {
-      setUsers(await api.listUsers())
+      const res = await fetch('/api/db/users')
+      if (res.ok) {
+        setUsers(await res.json())
+      }
     } catch {
     } finally {
       setLoading(false)
@@ -133,36 +152,76 @@ export default function UsersPage() {
   async function handleCreate(e) {
     e.preventDefault()
     setCreateError('')
-    if (!newUsername.trim()) {
-      setCreateError('Nome de usuário é obrigatório.')
+
+    // Validação no cliente (segunda camada — a primeira é no servidor)
+    if (!newName.trim() || newName.trim().length < 2) {
+      setCreateError('Nome deve ter pelo menos 2 caracteres.')
+      return
+    }
+    if (!newEmail.trim() || !newEmail.includes('@')) {
+      setCreateError('Informe um e-mail válido.')
       return
     }
     if (!newPassword || newPassword.length < 6) {
       setCreateError('Senha deve ter pelo menos 6 caracteres.')
       return
     }
+
     setCreating(true)
     try {
-      await api.createUser(newUsername.trim(), newPassword, newRole)
+      // ─── Fetch seguro para a Route Handler Next.js (Prisma + bcrypt no servidor) ───
+      const res = await fetch('/api/db/users', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: newName.trim(),
+          email: newEmail.trim(),
+          password: newPassword,
+          role: newRole,
+        }),
+      })
+
+      const data = await res.json()
+
+      if (!res.ok) {
+        setCreateError(data.error || 'Falha ao criar usuário.')
+        return
+      }
+
+      // Limpa o formulário e dá feedback
       setShowCreate(false)
-      setNewUsername('')
+      setNewName('')
+      setNewEmail('')
       setNewPassword('')
       setNewRole('consultor')
-      flashSuccess(`Usuário "${newUsername.trim()}" criado com sucesso.`)
+      flashSuccess(`Usuário "${data.user.name}" criado com sucesso no banco de dados.`)
       await refresh()
-    } catch (err) {
-      setCreateError(err.message || 'Falha ao criar usuário.')
+
+    } catch {
+      setCreateError('Erro de conexão. Verifique sua rede e tente novamente.')
     } finally {
       setCreating(false)
     }
   }
 
-  async function handleToggleActive(user) {
+  async function handleDelete(user) {
+    if (!confirm(`Tem certeza que deseja deletar o usuário "${user.name}"?`)) {
+      return
+    }
     setBusyUserId(user.id, true)
     try {
-      await api.setUserActive(user.id, !user.active)
-      flashSuccess(`Usuário "${user.username}" ${!user.active ? 'ativado' : 'bloqueado'}.`)
-      await refresh()
+      const res = await fetch(`/api/db/users/${user.id}`, {
+        method: 'DELETE',
+      })
+      if (res.ok) {
+        flashSuccess(`Usuário "${user.name}" deletado com sucesso.`)
+        await refresh()
+      } else {
+        const data = await res.json()
+        alert(data.error || 'Falha ao deletar usuário.')
+      }
+    } catch {
+      alert('Erro de conexão ao tentar deletar.')
     } finally {
       setBusyUserId(user.id, false)
     }
@@ -185,7 +244,7 @@ export default function UsersPage() {
           <div className="users-stat">
             Total: <strong>{users.length}</strong> &nbsp;·&nbsp;
             Admins: <strong>{users.filter((u) => u.role === 'admin').length}</strong> &nbsp;·&nbsp;
-            Ativos: <strong>{users.filter((u) => u.active).length}</strong>
+            Consultores: <strong>{users.filter((u) => u.role === 'consultor').length}</strong>
           </div>
         </div>
         <button className="primary" onClick={() => setShowCreate(true)}>
@@ -202,27 +261,43 @@ export default function UsersPage() {
           <h2>Criar Novo Usuário</h2>
           <form className="create-user-form" onSubmit={handleCreate}>
             <div className="field">
-              <label>Nome de Usuário</label>
+              <label htmlFor="new-name">Nome Completo</label>
               <input
+                id="new-name"
                 type="text"
-                value={newUsername}
-                onChange={(e) => setNewUsername(e.target.value)}
-                placeholder="Ex.: joao.silva"
+                value={newName}
+                onChange={(e) => setNewName(e.target.value)}
+                placeholder="Ex.: João Silva"
                 autoFocus
+                required
               />
             </div>
             <div className="field">
-              <label>Senha Inicial</label>
+              <label htmlFor="new-email">E-mail</label>
               <input
+                id="new-email"
+                type="email"
+                value={newEmail}
+                onChange={(e) => setNewEmail(e.target.value)}
+                placeholder="Ex.: joao@empresa.com"
+                required
+              />
+            </div>
+            <div className="field">
+              <label htmlFor="new-password-create">Senha Inicial</label>
+              <input
+                id="new-password-create"
                 type="password"
                 value={newPassword}
                 onChange={(e) => setNewPassword(e.target.value)}
                 placeholder="Mínimo 6 caracteres"
+                required
+                minLength={6}
               />
             </div>
             <div className="field">
-              <label>Papel</label>
-              <select value={newRole} onChange={(e) => setNewRole(e.target.value)}>
+              <label htmlFor="new-role">Papel</label>
+              <select id="new-role" value={newRole} onChange={(e) => setNewRole(e.target.value)}>
                 <option value="consultor">Consultor</option>
                 <option value="admin">Admin</option>
               </select>
@@ -233,7 +308,22 @@ export default function UsersPage() {
                 Cancelar
               </button>
               <button type="submit" className="primary" disabled={creating}>
-                {creating ? 'Criando...' : 'Criar Usuário'}
+                {creating ? (
+                  <>
+                    <svg className="animate-spin" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" style={{ marginRight: '6px' }}>
+                      <path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.67" strokeLinecap="round" strokeLinejoin="round" />
+                    </svg>
+                    Criando...
+                  </>
+                ) : (
+                  <>
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" style={{ marginRight: '6px' }}>
+                      <line x1="12" y1="5" x2="12" y2="19" />
+                      <line x1="5" y1="12" x2="19" y2="12" />
+                    </svg>
+                    Criar Usuário
+                  </>
+                )}
               </button>
             </div>
           </form>
@@ -250,9 +340,9 @@ export default function UsersPage() {
           <table className="users-table">
             <thead>
               <tr>
-                <th>Usuário</th>
+                <th>Nome</th>
+                <th>E-mail</th>
                 <th>Papel</th>
-                <th>Status</th>
                 <th>Criado em</th>
                 <th className="users-actions-col">Ações</th>
               </tr>
@@ -263,11 +353,11 @@ export default function UsersPage() {
                 return (
                   <tr key={u.id}>
                     <td>
-                      <span className="username-cell">{u.username}</span>
+                      <span className="username-cell">{u.name}</span>
                     </td>
+                    <td className="users-date" style={{ color: 'var(--text-secondary, #aaa)', fontSize: '0.85em' }}>{u.email}</td>
                     <td><RoleBadge role={u.role} /></td>
-                    <td><ActiveBadge active={u.active} /></td>
-                    <td className="users-date">{formatDate(u.created_at)}</td>
+                    <td className="users-date">{formatDate(u.createdAt)}</td>
                     <td className="users-actions-col">
                       <button
                         onClick={() => setResetForUser(u)}
@@ -278,14 +368,14 @@ export default function UsersPage() {
                         <span className="users-action-label">Resetar Senha</span>
                       </button>
                       <button
-                        className={u.active ? 'danger' : ''}
-                        onClick={() => handleToggleActive(u)}
+                        className="danger"
+                        onClick={() => handleDelete(u)}
                         disabled={isBusy}
-                        title={u.active ? 'Bloquear usuário' : 'Ativar usuário'}
+                        title="Deletar usuário permanentemente"
                       >
-                        {u.active ? <BlockIcon /> : <CheckIcon />}
+                        <TrashIcon />
                         <span className="users-action-label">
-                          {u.active ? 'Bloquear' : 'Ativar'}
+                          {isBusy ? 'Deletando...' : 'Deletar'}
                         </span>
                       </button>
                     </td>
@@ -302,7 +392,7 @@ export default function UsersPage() {
           user={resetForUser}
           onClose={() => setResetForUser(null)}
           onDone={() => {
-            flashSuccess(`Senha de "${resetForUser.username}" alterada com sucesso.`)
+            flashSuccess(`Senha de "${resetForUser.name}" alterada com sucesso.`)
             refresh()
           }}
         />
@@ -340,6 +430,17 @@ function CloseIcon() {
   return (
     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
       <path d="M6 6l12 12M18 6L6 18" strokeLinecap="round" />
+    </svg>
+  )
+}
+
+function TrashIcon() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <polyline points="3 6 5 6 21 6" />
+      <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
+      <path d="M10 11v6M14 11v6" />
+      <path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2" />
     </svg>
   )
 }
